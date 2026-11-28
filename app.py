@@ -259,6 +259,23 @@ def list_products():
     return jsonify({'success': True, 'products': result})
 
 
+@app.route('/api/categories')
+def list_categories():
+    """所有分类（含各分类下在售商品数量），消费者端与后台共用。"""
+    conn = get_db()
+    cats = conn.execute("SELECT * FROM categories ORDER BY sort_order ASC, id ASC").fetchall()
+    counts = conn.execute(
+        "SELECT category_id, COUNT(*) AS c FROM products WHERE active=1 GROUP BY category_id"
+    ).fetchall()
+    conn.close()
+    cmap = {r['category_id']: r['c'] for r in rows_to_list(counts)}
+    result = []
+    for c in rows_to_list(cats):
+        c['product_count'] = cmap.get(c['id'], 0)
+        result.append(c)
+    return jsonify({'success': True, 'categories': result})
+
+
 @app.route('/api/admin/products', methods=['GET', 'POST'])
 def admin_products():
     admin = require_admin()
@@ -270,10 +287,14 @@ def admin_products():
         styles = data.get('styles') or []
         if isinstance(styles, str):
             styles = [s.strip() for s in styles.split(',') if s.strip()]
+        cid = data.get('category_id')
+        cid = int(cid) if cid not in (None, '', 0, '0') else None
         conn.execute(
-            "INSERT INTO products (name, description, price, image_url, styles, stock, active) VALUES (?,?,?,?,?,?,1)",
+            "INSERT INTO products (name, description, price, image_url, styles, stock, category_id, active) "
+            "VALUES (?,?,?,?,?,?,?,1)",
             (data.get('name'), data.get('description'), float(data.get('price') or 0),
-             data.get('image_url'), json.dumps(styles, ensure_ascii=False), int(data.get('stock') or 0))
+             data.get('image_url'), json.dumps(styles, ensure_ascii=False),
+             int(data.get('stock') or 0), cid)
         )
         conn.commit()
         pid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
@@ -319,6 +340,10 @@ def admin_product_detail(pid):
         if f in data:
             fields.append(f"{f}=?")
             values.append(data[f])
+    if 'category_id' in data:
+        cid = data.get('category_id')
+        fields.append("category_id=?")
+        values.append(int(cid) if cid not in (None, '', 0, '0') else None)
     if styles is not None:
         fields.append("styles=?")
         values.append(styles)
@@ -328,6 +353,69 @@ def admin_product_detail(pid):
         conn.commit()
     conn.close()
     socketio.emit('product_update', {'action': 'refresh'}, room='users')
+    return jsonify({'success': True})
+
+
+# ==================== CATEGORIES（后台） ====================
+
+@app.route('/api/admin/categories', methods=['GET', 'POST'])
+def admin_categories():
+    admin = require_admin()
+    if not admin:
+        return jsonify({'success': False, 'msg': '未授权'}), 401
+    conn = get_db()
+    if request.method == 'POST':
+        data = request.get_json()
+        name = (data.get('name') or '').strip()
+        if not name:
+            conn.close()
+            return jsonify({'success': False, 'msg': '分类名称不能为空'}), 400
+        sort_order = int(data.get('sort_order') or 0)
+        conn.execute("INSERT INTO categories (name, sort_order) VALUES (?,?)", (name, sort_order))
+        conn.commit()
+        cid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+        conn.close()
+        socketio.emit('category_update', {'action': 'refresh'}, room='users')
+        return jsonify({'success': True, 'id': cid})
+    cats = conn.execute("SELECT * FROM categories ORDER BY sort_order ASC, id ASC").fetchall()
+    conn.close()
+    return jsonify({'success': True, 'categories': rows_to_list(cats)})
+
+
+@app.route('/api/admin/categories/<int:cid>', methods=['PUT', 'DELETE'])
+def admin_category_detail(cid):
+    admin = require_admin()
+    if not admin:
+        return jsonify({'success': False, 'msg': '未授权'}), 401
+    conn = get_db()
+    if request.method == 'DELETE':
+        # 删除分类时，其下商品归为「未分类」，不删除商品本身
+        conn.execute("UPDATE products SET category_id=NULL WHERE category_id=?", (cid,))
+        conn.execute("DELETE FROM categories WHERE id=?", (cid,))
+        conn.commit()
+        conn.close()
+        socketio.emit('category_update', {'action': 'refresh'}, room='users')
+        socketio.emit('product_update', {'action': 'refresh'}, room='users')
+        return jsonify({'success': True})
+    data = request.get_json()
+    fields = []
+    values = []
+    if 'name' in data:
+        name = (data.get('name') or '').strip()
+        if not name:
+            conn.close()
+            return jsonify({'success': False, 'msg': '分类名称不能为空'}), 400
+        fields.append("name=?")
+        values.append(name)
+    if 'sort_order' in data:
+        fields.append("sort_order=?")
+        values.append(int(data.get('sort_order') or 0))
+    if fields:
+        values.append(cid)
+        conn.execute(f"UPDATE categories SET {','.join(fields)} WHERE id=?", values)
+        conn.commit()
+    conn.close()
+    socketio.emit('category_update', {'action': 'refresh'}, room='users')
     return jsonify({'success': True})
 
 

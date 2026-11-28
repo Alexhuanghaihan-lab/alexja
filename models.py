@@ -45,6 +45,15 @@ _PRODUCTS_DDL = """
         styles TEXT,
         stock INTEGER DEFAULT 0,
         active INTEGER DEFAULT 1,
+        category_id INTEGER,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )"""
+
+_CATEGORIES_DDL = """
+    CREATE TABLE IF NOT EXISTS categories (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        sort_order INTEGER DEFAULT 0,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )"""
 
@@ -97,8 +106,8 @@ _COSTS_DDL = """
     )"""
 
 SCHEMA = (
-    _USERS_DDL + ';' + _ADMINS_DDL + ';' + _PRODUCTS_DDL + ';' + _ORDERS_DDL + ';'
-    + _MESSAGES_DDL + ';' + _REVIEWS_DDL + ';' + _COSTS_DDL + ';'
+    _USERS_DDL + ';' + _ADMINS_DDL + ';' + _CATEGORIES_DDL + ';' + _PRODUCTS_DDL + ';'
+    + _ORDERS_DDL + ';' + _MESSAGES_DDL + ';' + _REVIEWS_DDL + ';' + _COSTS_DDL + ';'
 )
 
 
@@ -301,6 +310,8 @@ def _migrate(conn):
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS status INTEGER DEFAULT 1",
             "ALTER TABLE admins ADD COLUMN IF NOT EXISTS is_super INTEGER DEFAULT 0",
             "ALTER TABLE admins ADD COLUMN IF NOT EXISTS status INTEGER DEFAULT 1",
+            # 产品分类：商品归属到某个分类（如 徽章 / 捏捏）
+            "ALTER TABLE products ADD COLUMN IF NOT EXISTS category_id INTEGER",
             # 线下手动订单用 user_id=0 表示，去掉外键约束
             "ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_user_id_fkey",
         ]:
@@ -319,6 +330,8 @@ def _migrate(conn):
     _sqlite_add_column(conn, 'users', 'status', 'INTEGER DEFAULT 1')
     _sqlite_add_column(conn, 'admins', 'is_super', 'INTEGER DEFAULT 0')
     _sqlite_add_column(conn, 'admins', 'status', 'INTEGER DEFAULT 1')
+    # 产品分类：老库补充 category_id 列
+    _sqlite_add_column(conn, 'products', 'category_id', 'INTEGER')
     if 'student_id' in _sqlite_columns(conn, 'users'):
         _sqlite_rebuild(conn, 'users', _USERS_DDL,
                         ['id', 'name', 'class_name', 'phone', 'password', 'status', 'created_at'])

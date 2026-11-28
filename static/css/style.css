@@ -183,6 +183,33 @@ body {
 
 /* ===== Product Grid ===== */
 .product-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 14px; }
+
+/* 消费者端：分类分组 */
+.product-groups { display: flex; flex-direction: column; gap: 26px; }
+.product-group .category-title {
+  font-size: 17px; font-weight: 700; color: var(--text); margin-bottom: 12px;
+  padding-left: 10px; border-left: 4px solid var(--accent);
+}
+.empty-hint { color: var(--text-light); font-size: 14px; padding: 20px 0; text-align: center; }
+
+/* 后台：分类管理 */
+.pane-header-actions { display: flex; gap: 10px; align-items: center; }
+.category-panel {
+  background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+  padding: 16px; margin-bottom: 18px; box-shadow: var(--shadow);
+}
+.category-manage-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.category-manage-item {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 10px 12px; background: var(--bg); border-radius: 10px; gap: 10px;
+}
+.category-manage-name { font-weight: 600; color: var(--text); font-size: 14px; }
+.category-manage-actions { display: flex; gap: 8px; flex-shrink: 0; }
+.category-add-form { display: flex; gap: 10px; }
+.category-add-form input {
+  flex: 1; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px;
+  font-size: 14px; background: var(--bg); color: var(--text);
+}
 .product-card {
   background: var(--card); border-radius: 16px; overflow: hidden;
   box-shadow: var(--shadow); transition: all .3s cubic-bezier(.4,0,.2,1);

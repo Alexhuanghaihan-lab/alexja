@@ -203,11 +203,16 @@ $$('.nav-btn').forEach(btn => {
 });
 
 // ---------- Products ----------
-async function loadProducts() {
-  const data = await api('GET', '/products');
-  if (!data.success) return;
-  const list = $('#product-list');
-  list.innerHTML = data.products.map(p => `
+let categoriesCache = [];   // 分类缓存，消费者/后台共用
+
+async function loadCategories() {
+  const data = await api('GET', '/categories');
+  if (data.success) categoriesCache = data.categories || [];
+  return categoriesCache;
+}
+
+function productCardHtml(p) {
+  return `
     <div class="product-card">
       <img src="${p.image_url || ''}" alt="${p.name}" onerror="this.style.background='#eee'">
       <div class="product-info">
@@ -218,8 +223,36 @@ async function loadProducts() {
       <div class="product-actions">
         <button class="btn-primary" onclick="openOrderModal(${p.id})">立即购买</button>
       </div>
-    </div>
-  `).join('');
+    </div>`;
+}
+
+// 消费者端：按大分类分组展示，分类下再列出各单品
+function renderConsumerProducts(products) {
+  const list = $('#product-list');
+  const catIds = new Set(categoriesCache.map(c => c.id));
+  const groups = categoriesCache.map(c => ({
+    name: c.name,
+    items: products.filter(p => p.category_id === c.id)
+  }));
+  groups.push({ name: '其他好物', items: products.filter(p => !p.category_id || !catIds.has(p.category_id)) });
+
+  const visible = groups.filter(g => g.items.length);
+  if (!visible.length) {
+    list.innerHTML = '<p class="empty-hint">暂无商品</p>';
+    return;
+  }
+  list.innerHTML = visible.map(g => `
+    <div class="product-group">
+      <h3 class="category-title">${g.name}</h3>
+      <div class="product-grid">${g.items.map(productCardHtml).join('')}</div>
+    </div>`).join('');
+}
+
+async function loadProducts() {
+  const data = await api('GET', '/products');
+  if (!data.success) return;
+  await loadCategories();
+  renderConsumerProducts(data.products);
 }
 
 window.openOrderModal = function(pid) {
@@ -430,6 +463,11 @@ function connectSocket() {
     else loadAdminProducts();
   });
 
+  socket.on('category_update', () => {
+    if (currentRole === 'user') loadProducts();
+    else { loadAdminCategories(); }
+  });
+
   socket.on('new_review', () => {
     if (currentRole === 'admin') loadReviews();
   });
@@ -519,16 +557,25 @@ window.toggleAdminStatus = async function(aid, status) {
 };
 
 // ---------- Admin: Products ----------
+function fillCategorySelect(selected) {
+  const sel = $('#product-category-select');
+  sel.innerHTML = '<option value="">未分类</option>' +
+    categoriesCache.map(c => `<option value="${c.id}">${c.name}</option>`).join('');
+  if (selected != null && selected !== '') sel.value = String(selected);
+}
+
 async function loadAdminProducts() {
   const data = await api('GET', '/admin/products');
   if (!data.success) return;
+  await loadCategories();
+  const catName = id => (categoriesCache.find(c => c.id === id) || {}).name;
   const list = $('#admin-product-list');
   list.innerHTML = data.products.map(p => `
     <div class="product-card">
       <img src="${p.image_url || ''}" alt="${p.name}" onerror="this.style.background='#eee'">
       <div class="product-info">
         <h4>${p.name}</h4>
-        <p class="desc">${p.description || ''}</p>
+        <p class="desc">${p.category_id ? '📁 ' + catName(p.category_id) : '未分类'} · ${p.description || ''}</p>
         <div class="price">¥${p.price} · 库存${p.stock}</div>
       </div>
       <div class="product-actions">
@@ -543,6 +590,7 @@ $('#add-product-btn').addEventListener('click', () => {
   $('#product-modal-title').textContent = '添加商品';
   $('#product-form').reset();
   $('#product-form').dataset.editId = '';
+  fillCategorySelect('');
   $('#product-image-preview').removeAttribute('src');
   openModal('product-modal');
 });
@@ -556,6 +604,7 @@ window.editProduct = function(p) {
   f.image_url.value = p.image_url || '';
   f.styles.value = (p.styles || []).join(',');
   f.stock.value = p.stock;
+  fillCategorySelect(p.category_id || '');
   f.dataset.editId = p.id;
   const preview = $('#product-image-preview');
   if (p.image_url) preview.src = p.image_url; else preview.removeAttribute('src');
@@ -596,6 +645,62 @@ $('#product-form').addEventListener('submit', async e => {
   if (data.success) { toast(editId ? '已更新' : '已添加'); closeModal('product-modal'); loadAdminProducts(); }
   else toast(data.msg);
 });
+
+// ---------- Admin: Categories ----------
+function renderAdminCategories() {
+  const box = $('#admin-category-list');
+  if (!categoriesCache.length) {
+    box.innerHTML = '<p class="empty-hint">还没有分类，先添加一个吧（如 徽章、捏捏）。</p>';
+    return;
+  }
+  box.innerHTML = categoriesCache.map(c => `
+    <div class="category-manage-item">
+      <span class="category-manage-name">${c.name}</span>
+      <div class="category-manage-actions">
+        <button class="btn-outline" onclick="renameCategory(${c.id}, this)" data-name="${c.name}">重命名</button>
+        <button class="btn-danger" onclick="delCategory(${c.id})">删除</button>
+      </div>
+    </div>`).join('');
+}
+
+async function loadAdminCategories() {
+  const data = await api('GET', '/admin/categories');
+  if (data.success) categoriesCache = data.categories || [];
+  renderAdminCategories();
+}
+
+$('#manage-category-btn').addEventListener('click', async () => {
+  const panel = $('#admin-category-panel');
+  const show = panel.style.display === 'none';
+  panel.style.display = show ? 'block' : 'none';
+  if (show) await loadAdminCategories();
+});
+
+$('#category-add-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const name = e.target.name.value.trim();
+  if (!name) return;
+  const data = await api('POST', '/admin/categories', { name });
+  if (data.success) { toast('分类已添加'); e.target.reset(); await loadAdminCategories(); }
+  else toast(data.msg);
+});
+
+window.renameCategory = async function(cid, btn) {
+  const oldName = btn ? btn.dataset.name : '';
+  const name = prompt('修改分类名称', oldName);
+  if (name === null) return;
+  if (!name.trim()) { toast('名称不能为空'); return; }
+  const data = await api('PUT', `/admin/categories/${cid}`, { name: name.trim() });
+  if (data.success) { toast('已修改'); await loadAdminCategories(); loadAdminProducts(); }
+  else toast(data.msg);
+};
+
+window.delCategory = async function(cid) {
+  if (!confirm('删除该分类？（分类下的商品会变为「未分类」，不会被删除）')) return;
+  const data = await api('DELETE', `/admin/categories/${cid}`);
+  if (data.success) { toast('已删除'); await loadAdminCategories(); loadAdminProducts(); }
+  else toast(data.msg);
+};
 
 // ---------- Admin: Orders ----------
 $$('.filter-btn[data-status]').forEach(btn => btn.addEventListener('click', () => {
